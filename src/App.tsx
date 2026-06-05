@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { HardDrive, ArrowLeft, RefreshCw, AlertTriangle } from "lucide-react";
+import { ArrowLeft, RefreshCw, AlertTriangle } from "lucide-react";
 import { api, onScanProgress } from "./lib/tauri";
 import { viewCache } from "./lib/viewCache";
 import { useScanStore } from "./store/scan";
