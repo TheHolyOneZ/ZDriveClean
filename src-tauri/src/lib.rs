@@ -41,6 +41,7 @@ pub fn run() {
             cleanup::restore_paths,
             cleanup::open_trash,
             cleanup::open_in_explorer,
+            cleanup::open_link,
             suggestions::suggest_cleanups,
             dedup::find_duplicates,
             apps::list_installed_apps,

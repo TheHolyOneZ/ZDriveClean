@@ -15,6 +15,7 @@ A new look, Windows and macOS next to Linux, a search that takes plain words, pa
 - The window is redrawn from scratch: a drill core of your drive, layers colored by file type or age, a treemap you can turn into 3D, a light and a dark theme, and a command palette on Ctrl+K.
 - Sizes match what the drive uses. Files with several hard links count once, sparse files count as the space they take, and a scan stays on one drive.
 - System folders, your home folder and folders that apps depend on can't be flagged. If something can't go to the Trash, the review says why before you start.
+- The AppImage opens on Arch, Fedora and other systems with recent graphics drivers. The window of 1.0.0 stayed empty there.
 - On Linux and Windows you can put everything back from the result screen.
 - Suggestions marked Check first are never ticked for you, and duplicates always leave one copy.
 

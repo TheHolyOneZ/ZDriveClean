@@ -237,6 +237,14 @@ pub fn open_trash() -> Result<(), String> {
 }
 
 #[tauri::command(async)]
+pub fn open_link(url: String) -> Result<(), String> {
+    if !url.starts_with("https://") {
+        return Err("Only web links can be opened here.".into());
+    }
+    platform::open_outside(&url)
+}
+
+#[tauri::command(async)]
 pub fn open_in_explorer(path: String) -> Result<(), String> {
     platform::reveal(&path)
 }

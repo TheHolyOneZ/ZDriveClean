@@ -180,7 +180,7 @@ export const api = {
   suggestCleanups: (scanId: string) => invoke<SuggestionCategory[]>("suggest_cleanups", { scanId }),
   findDuplicates: (scanId: string, path: string) => invoke<DupGroup[]>("find_duplicates", { scanId, path }),
   listApps: () => invoke<InstalledApp[]>("list_installed_apps"),
-  openUrl: (url: string) => invoke<void>("plugin:opener|open_url", { url }),
+  openUrl: (url: string) => invoke<void>("open_link", { url }),
 };
 
 export function onScanProgress(cb: (progress: ScanProgress) => void): Promise<() => void> {

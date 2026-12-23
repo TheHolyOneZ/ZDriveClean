@@ -100,8 +100,33 @@ pub fn mount_holding<'a>(mounts: &'a [Mount], path: &Path) -> Option<&'a Mount> 
         .max_by_key(|m| m.at.as_os_str().len())
 }
 
-pub fn quiet_command(program: &str) -> Command {
+#[cfg(target_os = "linux")]
+fn without_bundle(value: &str, bundle: &str) -> Option<String> {
+    let kept: Vec<&str> = value.split(':').filter(|part| !part.is_empty() && !part.starts_with(bundle)).collect();
+    (!kept.is_empty()).then(|| kept.join(":"))
+}
+
+pub fn system_command(program: &str) -> Command {
+    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
     let mut cmd = Command::new(program);
+    #[cfg(target_os = "linux")]
+    if let Some(bundle) = std::env::var("APPDIR").ok().filter(|dir| dir.len() > 1) {
+        for (key, value) in std::env::vars_os() {
+            let Some(value) = value.to_str().filter(|v| v.contains(&bundle)) else { continue };
+            match without_bundle(value, &bundle) {
+                Some(rest) => cmd.env(&key, rest),
+                None => cmd.env_remove(&key),
+            };
+        }
+        for key in ["GTK_THEME", "GDK_BACKEND", "PYTHONDONTWRITEBYTECODE"] {
+            cmd.env_remove(key);
+        }
+    }
+    cmd
+}
+
+pub fn quiet_command(program: &str) -> Command {
+    let mut cmd = system_command(program);
     cmd.env("LC_ALL", "C.UTF-8").env("LANGUAGE", "C");
     #[cfg(windows)]
     {
@@ -219,6 +244,19 @@ pub fn can_write(_path: &Path) -> bool {
     true
 }
 
+pub fn open_outside(target: &str) -> Result<(), String> {
+    if cfg!(target_os = "linux") {
+        if let Ok(mut child) = system_command("xdg-open").arg(target).spawn() {
+            std::thread::spawn(move || child.wait());
+            return Ok(());
+        }
+    }
+    if target.starts_with("https://") {
+        return tauri_plugin_opener::open_url(target, None::<&str>).map_err(|e| e.to_string());
+    }
+    tauri_plugin_opener::open_path(target, None::<&str>).map_err(|e| e.to_string())
+}
+
 pub fn reveal(path: &str) -> Result<(), String> {
     let p = Path::new(path);
     if !p.exists() {
@@ -228,7 +266,7 @@ pub fn reveal(path: &str) -> Result<(), String> {
         return Ok(());
     }
     let folder = if p.is_dir() { p } else { p.parent().unwrap_or(p) };
-    tauri_plugin_opener::open_path(folder, None::<&str>).map_err(|e| e.to_string())
+    open_outside(&to_str(folder))
 }
 
 pub fn open_trash() -> Result<(), String> {
@@ -240,10 +278,9 @@ pub fn open_trash() -> Result<(), String> {
             .map_err(|e| e.to_string());
     }
     if cfg!(target_os = "macos") {
-        return tauri_plugin_opener::open_path(home().join(".Trash"), None::<&str>)
-            .map_err(|e| e.to_string());
+        return open_outside(&to_str(&home().join(".Trash")));
     }
-    let opened = Command::new("gio")
+    let opened = system_command("gio")
         .args(["open", "trash:///"])
         .status()
         .map(|s| s.success())
@@ -252,12 +289,22 @@ pub fn open_trash() -> Result<(), String> {
         return Ok(());
     }
     let folder = home_trash().map(|t| t.join("files")).ok_or("No Trash folder found.")?;
-    tauri_plugin_opener::open_path(folder, None::<&str>).map_err(|e| e.to_string())
+    open_outside(&to_str(&folder))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn other_programs_never_see_the_bundled_libraries() {
+        let bundle = "/tmp/.mount_ZDriveAbCdEf";
+        let path = format!("{bundle}/usr/bin/:{bundle}/bin/:/usr/local/bin:/usr/bin");
+        assert_eq!(without_bundle(&path, bundle).as_deref(), Some("/usr/local/bin:/usr/bin"));
+        assert_eq!(without_bundle(&format!("{bundle}/usr/lib/:{bundle}//usr/lib64/:"), bundle), None);
+        assert_eq!(without_bundle(bundle, bundle), None);
+    }
 
     #[test]
     fn inside_needs_a_separator() {

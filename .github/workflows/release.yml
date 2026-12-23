@@ -168,6 +168,13 @@ jobs:
         env:
           APPIMAGE_EXTRACT_AND_RUN: 1
 
+      - name: Check that the AppImage leaves Wayland to the system
+        working-directory: src-tauri/target/release/bundle/appimage
+        run: |
+          ./*.AppImage --appimage-extract 'usr/lib/libwayland-client*' > /dev/null || true
+          test -z "$(find . -path '*squashfs-root*' -name 'libwayland-client*')"
+          rm -rf squashfs-root
+
       - name: Show what was produced
         run: |
           ls -lh src-tauri/target/release/bundle/deb/*.deb \

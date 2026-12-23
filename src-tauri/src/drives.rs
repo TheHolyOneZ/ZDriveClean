@@ -21,6 +21,14 @@ const VIRTUAL: &[&str] = &[
     "fuse.portal", "fuse.snapfuse", "iso9660", "devfs", "nullfs",
 ];
 
+fn is_hidden(fs: &str, mount: &str) -> bool {
+    VIRTUAL.contains(&fs)
+        || fs.to_lowercase().ends_with(".appimage")
+        || mount.rsplit('/').next().is_some_and(|last| last.starts_with(".mount_"))
+        || mount.starts_with("/System/Volumes")
+        || mount.starts_with("/snap/")
+}
+
 fn label(mount: &str, name: &str) -> String {
     if cfg!(target_os = "linux") {
         return match mount {
@@ -48,7 +56,7 @@ pub fn list_drives() -> Vec<Drive> {
         let fs = d.file_system().to_string_lossy().to_string();
         let mount = platform::to_str(d.mount_point());
         let total = d.total_space();
-        if total == 0 || VIRTUAL.contains(&fs.as_str()) || mount.starts_with("/System/Volumes") || mount.starts_with("/snap/") {
+        if total == 0 || is_hidden(&fs, &mount) {
             continue;
         }
         let name = d.name().to_string_lossy().to_string();
@@ -150,4 +158,19 @@ pub fn complete_path(text: String) -> Vec<String> {
     out.sort_by_key(|p| p.to_lowercase());
     out.truncate(8);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn running_appimages_are_not_drives() {
+        assert!(is_hidden("fuse.ZDriveClean_2.0.0_amd64.AppImage", "/tmp/.mount_ZDriveAbCdEf"));
+        assert!(is_hidden("fuse.app.AppImage", "/var/tmp/app"));
+        assert!(is_hidden("fuse", "/tmp/.mount_orreryXyZ"));
+        assert!(!is_hidden("btrfs", "/"));
+        assert!(!is_hidden("fuseblk", "/run/media/sam/Games"));
+        assert!(!is_hidden("ntfs3", "/mnt/AppImages"));
+    }
 }
