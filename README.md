@@ -5,11 +5,11 @@
 # ZDriveClean
 
 See what fills a drive, then move what you don't need to the Trash.<br/>
-For Linux, Windows and macOS. Built with Tauri v2 and Rust.
+For Linux and Windows. Built with Tauri v2 and Rust.
 
 <p>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-5c6468?style=flat-square" alt="License: GPL-3.0" /></a>
-  <img src="https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20macOS-5c6468?style=flat-square" alt="Platforms: Linux, Windows, macOS" />
+  <img src="https://img.shields.io/badge/platform-Linux%20%7C%20Windows-5c6468?style=flat-square" alt="Platforms: Linux, Windows" />
   <img src="https://img.shields.io/badge/version-2.0.0-5c6468?style=flat-square" alt="Version 2.0.0" />
 </p>
 
@@ -169,14 +169,15 @@ Builds are at **[zsync.eu/zdriveclean](https://zsync.eu/zdriveclean/)** and unde
 | System | File |
 |---|---|
 | Windows 10 and 11, 64-bit | `x64-setup.exe`, or `x64_en-US.msi` |
-| macOS 13 or later, Apple silicon and Intel | `universal.dmg` |
 | Debian, Ubuntu, Mint | `amd64.deb` |
 | Fedora, openSUSE | `x86_64.rpm` |
 | Any other Linux | `amd64.AppImage` |
 
-ZDriveClean is developed and tested on Linux. The Windows and macOS versions are new in 2.0.0 and have barely been tested, so please [open an issue](https://github.com/TheHolyOneZ/ZDriveClean/issues) if something is off.
+ZDriveClean is developed and tested on Linux. The Windows version is new in 2.0.0 and has barely been tested, so please [open an issue](https://github.com/TheHolyOneZ/ZDriveClean/issues) if something is off.
 
-The builds aren't signed. If SmartScreen stops the installer on Windows, choose More info, then Run anyway. If macOS refuses to open the app, run `xattr -dr com.apple.quarantine /Applications/ZDriveClean.app` once.
+There is no macOS download for 2.0.0. The code builds on macOS 13 or later, but nobody has tested the app there. If you want to try it, [build it yourself](#build-it-yourself).
+
+The builds aren't signed. If SmartScreen stops the installer on Windows, choose More info, then Run anyway.
 
 ### Build it yourself
 
