@@ -1,4 +1,5 @@
 onlyBuiltDependencies:
   - esbuild
 
-minimumReleaseAge: "0 seconds"
+allowBuilds:
+  esbuild: true

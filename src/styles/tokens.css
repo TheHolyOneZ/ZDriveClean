@@ -1,0 +1,141 @@
+:root {
+  --ground: #101416;
+  --pane: #161b1e;
+  --raised: #20282b;
+  --sunken: #0b0f10;
+
+  --line-1: rgb(188 214 222 / 0.08);
+  --line-2: rgb(188 214 222 / 0.14);
+  --line-3: rgb(188 214 222 / 0.28);
+
+  --text-1: #e8eeef;
+  --text-2: #b0bcc0;
+  --text-3: #8f9ca0;
+  --text-4: #56636a;
+
+  --flag: #ff6aa6;
+  --flag-ink: #2b0517;
+  --close: #d63a24;
+  --close-ink: #ffffff;
+  --flag-text: #ff86b6;
+  --danger: #ff8063;
+  --safe: #62c39e;
+  --review: #dcae55;
+
+  --rock-video: #7e3306;
+  --rock-image: #419a78;
+  --rock-audio: #a87921;
+  --rock-archive: #5489ca;
+  --rock-text: #dccfbd;
+  --rock-program: #5ec4d4;
+  --rock-data: #a6b65e;
+  --rock-other: #5c6468;
+  --rock-dark-ink: #0b0f10;
+  --rock-light-ink: #ffffff;
+
+  --age-0: #33444b;
+  --age-1: #46616b;
+  --age-2: #5f838f;
+  --age-3: #82a9b6;
+  --age-4: #b4d3dc;
+
+  --shadow-thumb: 0 1px 2px rgb(0 0 0 / 0.3), inset 0 0 0 1px var(--line-2);
+  --shadow-float: 0 0 0 1px var(--line-2), 0 12px 32px rgb(3 7 9 / 0.5);
+  --shadow-dialog: 0 0 0 1px var(--line-2), 0 28px 80px rgb(3 7 9 / 0.62);
+  --scrim: rgb(5 9 11 / 0.66);
+
+  color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  --ground: #dde3e3;
+  --pane: #f4f6f5;
+  --raised: #ffffff;
+  --sunken: #e7ebeb;
+
+  --line-1: rgb(24 48 56 / 0.09);
+  --line-2: rgb(24 48 56 / 0.17);
+  --line-3: rgb(24 48 56 / 0.36);
+
+  --text-1: #141a1c;
+  --text-2: #3f4d52;
+  --text-3: #55636a;
+  --text-4: #97a3a7;
+
+  --flag: #ff5c9c;
+  --flag-text: #ad1257;
+  --danger: #b02f12;
+  --safe: #075c41;
+  --review: #765100;
+
+  --rock-video: #995419;
+  --rock-image: #007654;
+  --rock-audio: #e4b662;
+  --rock-archive: #29669b;
+  --rock-text: #54483a;
+  --rock-program: #2a96ac;
+  --rock-data: #858f4d;
+  --rock-other: #a3aaac;
+
+  --age-0: #cfd9dc;
+  --age-1: #a9bdc3;
+  --age-2: #7f9ba4;
+  --age-3: #567883;
+  --age-4: #2d515d;
+
+  --shadow-thumb: 0 1px 2px rgb(24 48 56 / 0.14), inset 0 0 0 1px var(--line-2);
+  --shadow-float: 0 0 0 1px var(--line-2), 0 12px 32px rgb(24 48 56 / 0.18);
+  --shadow-dialog: 0 0 0 1px var(--line-2), 0 28px 80px rgb(24 48 56 / 0.28);
+  --scrim: rgb(40 56 62 / 0.42);
+
+  color-scheme: light;
+}
+
+:root {
+  --font-ui: "Geologica Variable", sans-serif;
+  --font-data: "Sometype Mono Variable", monospace;
+
+  --size-micro: 11px;
+  --size-small: 12px;
+  --size-base: 13px;
+  --size-lead: 15px;
+  --size-title: 19px;
+  --size-figure: 26px;
+  --size-hero: 38px;
+
+  --r-chip: 3px;
+  --r-control: 6px;
+  --r-popover: 10px;
+  --r-dialog: 16px;
+  --r-round: 999px;
+
+  --t-tap: 90ms;
+  --t-quick: 160ms;
+  --t-move: 240ms;
+  --t-view: 420ms;
+  --t-relief: 900ms;
+  --ease-settle: cubic-bezier(0.2, 0.9, 0.25, 1);
+  --ease-drop: cubic-bezier(0.3, 1.3, 0.5, 1);
+  --ease-exit: cubic-bezier(0.5, 0, 0.9, 0.4);
+
+  --bar-h: 44px;
+  --row-h: 40px;
+  --side-w: 300px;
+
+  --hover: color-mix(in oklab, var(--text-1) 6%, transparent);
+  --press: color-mix(in oklab, var(--text-1) 11%, transparent);
+  --flag-soft: color-mix(in oklab, var(--flag) 13%, transparent);
+  --flag-line: color-mix(in oklab, var(--flag) 55%, transparent);
+  --flag-hover: color-mix(in oklab, var(--flag) 88%, white);
+  --chosen: color-mix(in oklab, var(--text-1) 15%, transparent);
+  --track: color-mix(in oklab, var(--text-1) 8%, transparent);
+  --measure: color-mix(in oklab, var(--text-1) 38%, var(--pane));
+}
+
+:root[data-motion="reduced"] {
+  --t-tap: 1ms;
+  --t-quick: 1ms;
+  --t-move: 1ms;
+  --t-view: 1ms;
+  --t-relief: 1ms;
+}

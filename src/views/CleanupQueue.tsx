@@ -1,217 +1,274 @@
-import { useState, useMemo } from "react";
-import { X, Trash2, Check, Search, CheckSquare, Square, Minus, FolderOpen } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { X } from "lucide-react";
+import { api, type Blocked, type CleanupResult, type QueueItem } from "../lib/tauri";
+import { useApp } from "../lib/platform";
+import { formatBytes, formatCount, plural } from "../lib/format";
+import { parentOf, tidy } from "../lib/paths";
+import { matcher } from "../lib/pattern";
 import { useQueueStore } from "../store/queue";
-import { api } from "../lib/tauri";
-import { viewCache } from "../lib/viewCache";
-import { formatBytes } from "../lib/format";
+import { useScanStore } from "../store/scan";
+import { complain, toast, useToasts } from "../store/toasts";
+import { Empty, RevealButton, Size } from "../ui/Bits";
+import { Button, IconButton } from "../ui/Button";
+import { Checkbox, SearchField, Segmented } from "../ui/Controls";
+import { Dialog } from "../ui/Dialog";
 
-interface Props {
-  onClose: () => void;
-  onRescan?: () => void;
-}
+type Mode = "trash" | "erase";
 
-export function CleanupQueue({ onClose, onRescan }: Props) {
-  const { items, unmark, load } = useQueueStore();
-  const [running, setRunning] = useState(false);
-  const [result, setResult] = useState<{ reclaimed: number; failed: number } | null>(null);
-  const [search, setSearch] = useState("");
-  const [checked, setChecked] = useState<Set<string>>(
-    () => new Set(Array.from(items.keys()))
-  );
+const bySize = (a: { size: number }, b: { size: number }) => b.size - a.size;
 
-  const list = Array.from(items.values());
+export function CleanupQueue() {
+  const { items, unmark, load, setOpen } = useQueueStore();
+  const rescan = useScanStore((s) => s.rescan);
+  const { trash_name: trash } = useApp();
+  const into = trash === "Trash" ? trash : `the ${trash}`;
+  const [result, setResult] = useState<CleanupResult | null>(null);
+  const [before, setBefore] = useState<QueueItem[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [text, setText] = useState("");
+  const [off, setOff] = useState<Set<string>>(new Set());
+  const [blocked, setBlocked] = useState<Map<string, Blocked>>(new Map());
+  const [mode, setMode] = useState<Mode>("trash");
+  const [asking, setAsking] = useState(false);
+  const [sure, setSure] = useState(false);
+  const touched = useRef(false);
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return list;
-    return list.filter((i) => i.name.toLowerCase().includes(q) || i.path.toLowerCase().includes(q));
-  }, [list, search]);
+  const list = useMemo(() => [...items.values()].sort(bySize), [items]);
 
-  const allChecked = filtered.length > 0 && filtered.every((i) => checked.has(i.path));
-  const someChecked = filtered.some((i) => checked.has(i.path));
+  useEffect(() => {
+    void api.trashPreflight([...items.keys()]).then((b) => setBlocked(new Map(b.map((x) => [x.path, x])))).catch(complain);
+    useToasts.getState().settle();
+  }, []);
 
-  const toggleAll = () => {
-    setChecked((prev) => {
-      const next = new Set(prev);
-      if (allChecked) filtered.forEach((i) => next.delete(i.path));
-      else filtered.forEach((i) => next.add(i.path));
-      return next;
-    });
+  const close = () => {
+    if (busy) return;
+    setOpen(false);
+    if (touched.current) rescan();
   };
 
-  const toggleItem = (path: string) =>
-    setChecked((prev) => {
-      const next = new Set(prev);
-      next.has(path) ? next.delete(path) : next.add(path);
-      return next;
-    });
+  const rule = useMemo(() => matcher(text), [text]);
+  const shown = useMemo(() => list.filter((i) => rule.test(i.name, i.path)), [list, rule]);
 
-  const removeChecked = async () => {
-    const targets = filtered.filter((i) => checked.has(i.path));
-    for (const item of targets) await unmark(item.path);
-    setChecked((prev) => {
-      const next = new Set(prev);
-      targets.forEach((i) => next.delete(i.path));
-      return next;
-    });
+  const erase = mode === "erase";
+  const stuck = (path: string) => {
+    const b = blocked.get(path);
+    return b && !(erase && b.erasable) ? b.reason : undefined;
   };
+  const on = (i: QueueItem) => !off.has(i.path) && !stuck(i.path);
+  const chosen = list.filter(on);
+  const bytes = chosen.reduce((s, i) => s + i.size, 0);
+  const open = shown.filter((i) => !stuck(i.path));
+  const picked = open.filter(on).length;
 
-  const execute = async () => {
-    const paths = list.filter((i) => checked.has(i.path)).map((i) => i.path);
-    if (!paths.length) return;
-    setRunning(true);
+  const flip = (paths: string[], to: boolean) => setOff((prev) => {
+    const next = new Set(prev);
+    paths.forEach((p) => (to ? next.delete(p) : next.add(p)));
+    return next;
+  });
+
+  const run = async () => {
+    setBusy(true);
+    setBefore(chosen);
     try {
-      const r = await api.trashPaths(paths);
+      const paths = chosen.map((i) => i.path);
+      const r = await (erase ? api.deletePaths(paths) : api.trashPaths(paths));
+      touched.current = erase || r.moved.length > 0 || r.gone.length > 0;
       await load();
-      setResult({ reclaimed: r.reclaimed_bytes, failed: r.failed.length });
+      setResult(r);
     } catch (e) {
-      console.error(e);
+      complain(e);
     } finally {
-      setRunning(false);
+      setBusy(false);
     }
   };
 
-  const handleDone = () => {
-    viewCache.clear();
-    onClose();
-    onRescan?.();
+  const ask = (to: boolean) => {
+    setSure(false);
+    setAsking(to);
   };
 
-  const checkedItems = list.filter((i) => checked.has(i.path));
-  const checkedCount = checkedItems.length;
-  const checkedBytes = checkedItems.reduce((s, i) => s + i.size, 0);
+  const undo = async () => {
+    if (!result) return;
+    setBusy(true);
+    try {
+      const n = await api.restorePaths(result.moved.map((m) => m.path));
+      toast({ text: `${plural(n, "item")} put back where ${n === 1 ? "it was" : "they were"}` });
+      setOpen(false);
+      rescan();
+    } catch (e) {
+      complain(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (result) {
+    return (
+      <Dialog
+        title={result.moved.length ? `${formatBytes(result.moved_bytes)} ${erase ? "deleted" : `moved to ${into}`}` : result.failed.length ? `Nothing was ${erase ? "deleted" : "moved"}` : "Already gone"}
+        lead={result.moved.length ? erase ? `This skipped the ${trash}, so there's nothing to empty.` : `Space is freed when you empty the ${trash}. Until then you can put everything back.` : result.failed.length ? "Each reason is listed below." : "These were removed before you got to them."}
+        onClose={close}
+        wide
+        footer={
+          <>
+            {result.moved.length > 0 && result.can_undo && <Button look="quiet" disabled={busy} onClick={() => void undo()}>Put everything back</Button>}
+            <span className="foot-gap" />
+            {result.moved.length > 0 && !erase && <Button onClick={() => void api.openTrash().catch(complain)}>Open {trash}</Button>}
+            <Button look="primary" disabled={busy} data-focus onClick={close}>Done</Button>
+          </>
+        }
+      >
+        <div className="dialog-body">
+          {result.moved.length > 0 && <Removed before={before} result={result} />}
+          {result.failed.length > 0 && (
+            <div className="failed">
+              <h3>{plural(result.failed.length, "item")} stayed where {result.failed.length === 1 ? "it is" : "they are"}</h3>
+              <ul>
+                {result.failed.map((f) => (
+                  <li key={f.path} className="selectable">
+                    <strong className="cut">{f.name}</strong>
+                    <span className="data cut cut-start" data-tip={f.path}><bdi>{tidy(f.path)}</bdi></span>
+                    <span className="failed-why">{f.error}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {result.gone.length > 0 && result.moved.length > 0 && <p className="dialog-note">{plural(result.gone.length, "item")} had already been removed.</p>}
+        </div>
+      </Dialog>
+    );
+  }
+
+  const what = chosen.length === 1 ? chosen[0].name : plural(chosen.length, "item");
+  const none = list.length && list.every((i) => stuck(i.path)) ? `None of these can ${erase ? "be deleted" : `go to ${into}`}` : "Tick what you want to remove";
+
+  if (asking) {
+    return (
+      <Dialog
+        title={`Really delete ${what}?`}
+        lead={`${formatBytes(bytes)} will be gone for good. You can't undo this.`}
+        onClose={() => !busy && ask(false)}
+        wide
+        footer={
+          <>
+            <Button key="back" look="quiet" disabled={busy} data-focus onClick={() => ask(false)}>Back to the list</Button>
+            <span className="foot-gap" />
+            <Button key="erase" look="erase" disabled={busy || !sure || !chosen.length} aria-busy={busy} onClick={() => void run()}>
+              {busy ? "Deleting" : `Delete ${formatBytes(bytes)} for good`}
+            </Button>
+          </>
+        }
+      >
+        <div className="last-look">
+          <ul>
+            {chosen.slice(0, chosen.length > 6 ? 5 : 6).map((i) => (
+              <li key={i.path}><span className="cut" data-tip={i.path}>{i.name}</span><Size bytes={i.size} /></li>
+            ))}
+            {chosen.length > 6 && <li className="rest">and {plural(chosen.length - 5, "more item", "more items")}</li>}
+          </ul>
+          <Checkbox label="I'm sure" checked={sure} disabled={busy} onChange={() => setSure(!sure)}>
+            <span>I don't need {chosen.length === 1 ? "this" : "these"} any more</span>
+          </Checkbox>
+        </div>
+      </Dialog>
+    );
+  }
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div className="modal cq-modal" onClick={(e) => e.stopPropagation()}>
-
-
-        <div className="modal-header">
-          <h2>Cleanup Queue</h2>
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <span className="cq-total-badge">{list.length} items · {formatBytes(list.reduce((s, i) => s + i.size, 0))}</span>
-            <button className="modal-close" onClick={onClose}>
-              <X size={16} strokeWidth={2} />
-            </button>
-          </div>
-        </div>
-
-        {result ? (
-          <div className="cleanup-result">
-            <div className="result-check"><Check size={28} strokeWidth={2} /></div>
-            <p className="result-headline">{formatBytes(result.reclaimed)} moved to Trash</p>
-            <p className="result-sub">Recoverable from your system Trash.</p>
-            {result.failed > 0 && <p className="result-warn">{result.failed} item(s) failed.</p>}
-            <p className="result-sub" style={{ fontSize: 11, opacity: 0.6 }}>Views will rescan to reflect changes.</p>
-            <button className="btn-primary" onClick={handleDone}>Done</button>
-          </div>
-        ) : (
-          <>
-
-            <div className="cq-search-row">
-              <div className="cq-search-wrap">
-                <Search size={13} strokeWidth={1.75} className="cq-search-icon" />
-                <input
-                  className="cq-search-input"
-                  placeholder="Filter by name or path…"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  autoFocus
-                />
-                {search && (
-                  <button className="cq-search-clear" onClick={() => setSearch("")}>
-                    <X size={11} strokeWidth={2.5} />
-                  </button>
-                )}
-              </div>
-            </div>
-
-
-            <div className="cq-toolbar">
-              <button className="cq-select-all" onClick={toggleAll}>
-                {allChecked
-                  ? <CheckSquare size={14} strokeWidth={1.75} style={{ color: "var(--ac)" }} />
-                  : someChecked
-                  ? <Minus size={14} strokeWidth={2.5} style={{ color: "var(--t2)" }} />
-                  : <Square size={14} strokeWidth={1.75} style={{ color: "var(--t3)" }} />}
-                <span>{allChecked ? "Deselect all" : "Select all"}{search ? " visible" : ""}</span>
-              </button>
-              <span className="cq-sel-count">
-                {checkedCount} selected · {formatBytes(checkedBytes)}
-              </span>
-              {checkedCount > 0 && filtered.some((i) => checked.has(i.path)) && (
-                <button className="cq-btn-dequeue" onClick={removeChecked}>
-                  Remove from queue
-                </button>
-              )}
-            </div>
-
-
-            <div className="queue-list">
-              {filtered.length === 0 ? (
-                <p className="queue-empty">
-                  {list.length === 0 ? "Queue is empty." : "No items match the filter."}
-                </p>
-              ) : (
-                filtered.map((item) => {
-                  const isChecked = checked.has(item.path);
-                  return (
-                    <div
-                      key={item.path}
-                      className={`queue-item${isChecked ? " queue-item--checked" : ""}`}
-                      onClick={() => toggleItem(item.path)}
-                    >
-                      <div className="cq-cb">
-                        {isChecked
-                          ? <CheckSquare size={14} strokeWidth={1.75} style={{ color: "var(--rd)" }} />
-                          : <Square size={14} strokeWidth={1.75} style={{ color: "var(--t3)" }} />}
-                      </div>
-                      <div className="queue-item-info">
-                        <span className="queue-item-name">{item.name}</span>
-                        <span className="queue-item-path">{item.path}</span>
-                      </div>
-                      <span className="queue-item-size">{formatBytes(item.size)}</span>
-                      <button
-                        className="cq-reveal-btn"
-                        title="Reveal in file manager"
-                        onClick={(e) => { e.stopPropagation(); api.openInExplorer(item.path); }}
-                      >
-                        <FolderOpen size={13} strokeWidth={1.75} />
-                      </button>
-                      <button
-                        className="queue-item-remove"
-                        title="Remove from queue"
-                        onClick={(e) => { e.stopPropagation(); unmark(item.path); }}
-                      >
-                        <X size={13} strokeWidth={2} />
-                      </button>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-
-
-            <div className="modal-footer">
-              <span className="modal-total">
-                Trashing <strong>{checkedCount}</strong> of {list.length} &middot;{" "}
-                <strong style={{ color: "var(--rd)" }}>{formatBytes(checkedBytes)}</strong>
-              </span>
-              <div className="modal-actions">
-                <button className="btn-ghost" onClick={onClose}>Cancel</button>
-                <button
-                  className="btn-danger"
-                  disabled={running || checkedCount === 0}
-                  onClick={execute}
-                >
-                  <Trash2 size={13} strokeWidth={2} />
-                  {running ? "Moving…" : `Trash ${checkedCount}`}
-                </button>
-              </div>
-            </div>
-          </>
-        )}
+    <Dialog
+      title={!chosen.length ? none : erase ? `Delete ${what} for good?` : `Move ${what} to ${into}?`}
+      lead={erase ? `These skip your ${trash} and can't be put back.` : `Files go to your ${trash}, where you can still get them back.`}
+      onClose={close}
+      wide
+      footer={
+        <>
+          <Button look="quiet" danger disabled={busy || !list.length} onClick={() => void unmark(list.map((i) => i.path)).then(() => setOpen(false))}>Unflag everything</Button>
+          <span className="foot-gap" />
+          <Button look="quiet" disabled={busy} onClick={close}>Cancel</Button>
+          {erase ? (
+            <Button key="ask" look="erase" disabled={!chosen.length} onClick={() => ask(true)}>Delete {formatBytes(bytes)}</Button>
+          ) : (
+            <Button key="move" look="primary" disabled={busy || !chosen.length} aria-busy={busy} onClick={() => void run()}>
+              {busy ? "Moving" : `Move ${formatBytes(bytes)} to ${into}`}
+            </Button>
+          )}
+        </>
+      }
+    >
+      <div className="dialog-mode">
+        <Segmented<Mode>
+          label="How to remove"
+          value={mode}
+          onChange={(m) => !busy && setMode(m)}
+          options={[{ value: "trash", label: `Move to ${trash}` }, { value: "erase", label: "Delete for good" }]}
+        />
       </div>
-    </div>
+      <div className="dialog-tools">
+        <SearchField patterns broken={rule.problem} value={text} onChange={setText} label="Filter flagged items" placeholder="Filter by name or path" />
+        <Checkbox
+          label="Tick all shown"
+          checked={picked === 0 ? false : picked === open.length ? true : "mixed"}
+          disabled={!open.length}
+          onChange={() => flip(open.map((i) => i.path), picked !== open.length)}
+        >
+          <span className="num">{formatCount(chosen.length)} of {formatCount(list.length)}, {formatBytes(bytes)}</span>
+        </Checkbox>
+      </div>
+      <ul className="flagged">
+        {shown.map((item) => {
+          const why = stuck(item.path);
+          return (
+            <li key={item.path} className={why ? "is-blocked" : on(item) ? "" : "is-off"}>
+              <Checkbox label={item.name} checked={on(item)} disabled={Boolean(why)} onChange={() => flip([item.path], !on(item))}>
+                <span className="pick-name">
+                  <span className="cut">{item.name}</span>
+                  {why
+                    ? <span className="failed-why">{why}</span>
+                    : <span className="pick-note data cut cut-start" data-tip={item.path}><bdi>{tidy(parentOf(item.path))}</bdi></span>}
+                </span>
+              </Checkbox>
+              <Size bytes={item.size} />
+              <span className="row-acts">
+                <RevealButton path={item.path} />
+                <IconButton label="Unflag" onClick={() => void unmark([item.path])}><X size={15} strokeWidth={1.75} /></IconButton>
+              </span>
+            </li>
+          );
+        })}
+        {!shown.length && (
+          <Empty title={list.length ? "No flagged item matches" : "Nothing is flagged"}>
+            {list.length ? "Clear the filter to see the rest." : "Flag files and folders in any view and they collect here."}
+          </Empty>
+        )}
+      </ul>
+    </Dialog>
+  );
+}
+
+function Removed({ before, result }: { before: QueueItem[]; result: CleanupResult }) {
+  const root = useScanStore((s) => s.breadcrumb[0]);
+  const [out, setOut] = useState(false);
+  useEffect(() => {
+    const t = window.setTimeout(() => setOut(true), 260);
+    return () => window.clearTimeout(t);
+  }, []);
+  const moved = [...result.moved].sort(bySize).slice(0, 8);
+  const total = Math.max(root?.size ?? 0, before.reduce((s, i) => s + i.size, 0)) || 1;
+  const kept = Math.max(0, total - result.moved_bytes);
+  return (
+    <figure className={`removed${out ? " is-out" : ""}`} aria-hidden="true">
+      <div className="removed-core">
+        <span className="rock-other" style={{ flexGrow: kept * 0.45 }} />
+        <span className="removed-gap" style={{ flexGrow: out ? 0 : result.moved_bytes }}>
+          {moved.map((m) => <i key={m.path} style={{ flexGrow: m.size }} />)}
+        </span>
+        <span className="rock-other" style={{ flexGrow: kept * 0.55 }} />
+      </div>
+      <figcaption>
+        <span>{formatBytes(kept)} stays in {root?.name ?? "this scan"}</span>
+        <span>{plural(result.moved.length, "item")} lifted out</span>
+      </figcaption>
+    </figure>
   );
 }

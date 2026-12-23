@@ -1,181 +1,225 @@
 <div align="center">
 
-<br/>
+<img src="public/icon.png" width="112" alt="Four layers of rock, the pink one sliding out" />
 
-<h1>🧹 ZDriveClean</h1>
+# ZDriveClean
 
-<p><strong>Visualize · Analyze · Reclaim</strong><br/>
-A fast, modern disk-space visualizer and cleaner for Linux — built with Tauri v2 and Rust.</p>
+See what fills a drive, then move what you don't need to the Trash.<br/>
+For Linux, Windows and macOS. Built with Tauri v2 and Rust.
 
 <p>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue?style=flat-square" alt="License: GPL-3.0" /></a>
-  <img src="https://img.shields.io/badge/platform-Linux-lightgrey?style=flat-square&logo=linux&logoColor=white" alt="Platform: Linux" />
-  <img src="https://img.shields.io/badge/version-1.0.0-brightgreen?style=flat-square" alt="Version 1.0.0" />
-  <img src="https://img.shields.io/badge/Tauri-v2-blueviolet?style=flat-square&logo=tauri&logoColor=white" alt="Tauri v2" />
-  <img src="https://img.shields.io/badge/Rust-orange?style=flat-square&logo=rust&logoColor=white" alt="Rust" />
-  <img src="https://img.shields.io/badge/React-18-61dafb?style=flat-square&logo=react&logoColor=black" alt="React 18" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-5c6468?style=flat-square" alt="License: GPL-3.0" /></a>
+  <img src="https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20macOS-5c6468?style=flat-square" alt="Platforms: Linux, Windows, macOS" />
+  <img src="https://img.shields.io/badge/version-2.0.0-5c6468?style=flat-square" alt="Version 2.0.0" />
 </p>
-
-<br/>
 
 </div>
 
----
+ZDriveClean reads a drive or folder and draws it like a drill core: every folder is a layer, as thick as the space it takes. You look around, flag what can go, review the list once, and it moves to your Trash. If you'd rather skip the Trash, you can delete for good after a second question.
 
-## What is ZDriveClean?
+![A home folder as a 3D relief, colored by file type](docs/screenshots/relief.jpg)
 
-ZDriveClean is a desktop application that lets you see exactly where your disk space is going — and do something about it. Scan any folder or drive, explore your filesystem through five interactive visualizations, and safely reclaim space by moving files to the system Trash (always recoverable).
+## Looking around
 
-Unlike command-line tools, ZDriveClean is designed to be immediately understandable. Unlike bloated system utilities, it starts fast, stays out of your way, and never permanently deletes anything without your confirmation.
-
----
-
-## Features
-
-### 🔭 Five visualization modes
-
-| Mode | Description |
+| View | What it shows |
 |---|---|
-| **Browser** | File-manager-style list with size bars, sort by size or name, type filter (all / folders / files), and live search |
-| **Treemap** | Hierarchical canvas treemap — each top-level folder gets its own color family; depth progressively darkens the shade so hierarchy is immediately readable |
-| **Sunburst** | Radial partition chart; click any arc to drill into a subdirectory, click the center circle to navigate back up |
-| **Largest Files** | Flat sorted list of the top 1 000 biggest files — filterable by extension chip and searchable by name or full path |
-| **Apps** | All detected installed applications across Flatpak, Snap, dpkg, rpm, pacman and AppImages, sorted by disk usage |
+| **Browser** | One folder at a time, with a core beside the list that shows each entry's share. Sort by size, name or age, filter by name or pattern |
+| **Treemap** | Every folder and file as an area. **Relief** turns the same map into 3D, where taller blocks have gone longer without a change |
+| **Sunburst** | Folders as rings, one level per ring. Click the center to go up |
+| **Largest** | The 1,000 largest files in the scan, with filters by file type |
+| **Search** | Everything in the scan, described in plain words |
+| **Apps** | Installed packages, including libraries, with their size |
+| **Developer** | What your projects and tools can rebuild. Off until you turn on developer mode |
 
-### 🧹 Safe, recoverable cleanup
+The treemap and the sunburst color files by type or by age. Click anything in them to pin a card with its size, age and actions. Double-click a folder to open it, or Ctrl+click to select several.
 
-- Click the **red mark button** on any file or folder in any view to add it to the cleanup queue
-- The **queue dock** at the bottom tracks a running total of selected items and bytes
-- **Review & Clean** opens a modal with per-item checkboxes, search bar, bulk select/deselect, and a total size count
-- Clicking **Trash** moves everything to the **OS Trash** (`~/.local/share/Trash`) — nothing is permanently deleted until *you* choose to empty the Trash
-- After every cleanup the app **automatically rescans** so all views reflect the updated state immediately
+Very small items are grouped into one block per folder, so the areas still add up to the folder's size.
 
-### 💡 Smart suggestions sidebar
+<table>
+<tr>
+<td><img src="docs/screenshots/sunburst.jpg" alt="Sunburst of a home folder" /></td>
+<td><img src="docs/screenshots/search.jpg" alt="A search for large old videos" /></td>
+</tr>
+</table>
 
-ZDriveClean analyzes your scan and surfaces known-safe cleanup categories in a persistent right-hand sidebar:
+## Selecting several
 
-- **Browser & app caches** — Firefox, Chrome, Discord, Slack, and more detected under `~/.cache`
-- **Temp files & leftovers** — `/tmp`, old `.deb` / `.AppImage` installers left in `~/Downloads`
-- **Dev build artifacts** — `node_modules`, `target`, `.next`, `dist`, `__pycache__`, `.gradle`, `.turbo` and a dozen more
-- **Large + old files** — files over 100 MB that haven't been touched in over a year
-- **Duplicate files** — on-demand blake3 content hashing that groups byte-identical copies and shows reclaimable bytes per group
+`Ctrl+click` adds an item to the selection, `Shift+click` takes everything in between and `Ctrl+A` takes the whole list. `Space` flags all of it, and one Undo takes that back. `Esc` clears the selection. This works in the lists, the treemap, the relief, the sunburst and in developer mode.
 
-Each category carries a safety label (`safe` or `review`) and an **Add all to queue** button.
+![Three files selected in a folder, light theme](docs/screenshots/select.jpg)
 
-### 🖥️ Linux app detection
+## Patterns
 
-The **Apps** tab detects installed software from every major package manager on Linux:
+Every filter box and the search understand these. Put a space between them to combine them.
 
-| Source | How |
+| Type | Finds |
 |---|---|
-| **Flatpak** | `flatpak list --app` or scanning `~/.local/share/flatpak/app/` |
-| **Snap** | `snap list` with sizes read from `/snap/<name>/` |
-| **dpkg** | `dpkg-query` with `Installed-Size` metadata |
-| **rpm** | `rpm -qa` with `%{SIZE}` format |
-| **pacman** | `expac` (fast single-pass) or `pacman -Qi` fallback |
-| **AppImage** | File scan of `~/Applications`, `~/Downloads`, `/opt` |
+| `1.5.9` | Names with this in them |
+| `-1.5.9` | Leaves these out. `!` works too |
+| `*.rpm` | A wildcard for the whole name, `*` for anything and `?` for one character |
+| `/_1\.[0-5]\./` | A regular expression between slashes |
+| `-/beta\|rc/` | Leaves out whatever the expression finds |
 
-Source filter chips, live search, and proportional size bars make it easy to spot the heaviest packages at a glance.
+So `*.rpm -1.5.9` in a releases folder lists every `.rpm` except that version. Upper and lower case don't matter. The search runs on Rust's regex engine, which has no look-ahead and no backreferences.
 
-### ⚡ Performance
+## Old versions
 
-- **Parallel filesystem walk** powered by `jwalk` — scans a large drive in seconds, not minutes
-- **In-memory tree** held in Rust; the frontend lazily fetches subtrees on demand — no multi-GB JSON serialization
-- **Virtualized lists** via `@tanstack/react-virtual` — 100 000-entry lists scroll at 60 fps
-- **Canvas rendering** for treemap and sunburst — no SVG DOM overhead, smooth at any tree size
-- **Module-level view cache** — switching between the five tabs is instant after the first load per path
+In a folder with several versions of the same file, the Browser marks the ones that have a newer version next to them. Pick **Old versions**, choose how many of each to keep, and flag the rest with one button.
 
-### 🛠️ Quality of life
+![Old versions in a releases folder](docs/screenshots/versions.jpg)
 
-- **Reveal in file manager** — every row in every list view has a hover button that calls `xdg-open` on the containing folder; treemap and sunburst tooltips have a link too
-- **Rescan** button in the top bar re-scans the same folder without returning to the drive picker
-- **Cancel** during scan — stop a runaway scan without killing the app
-- **Persistent queue** — your marks survive a restart (saved as JSON in the app data directory)
-- **Search** in Browser, Largest Files, Apps, and the Cleanup Queue modal
-- **Tilde expansion** — type `~/Downloads` in the custom path box and it resolves correctly
-- **Error state** for invalid or inaccessible paths — shows the exact error and a Go Back button
-- **No right-click context menu** — clean, intentional desktop-app feel
+Versions are compared as numbers, so 1.10.0 is newer than 1.9.0. A beta or release candidate never pushes out a finished version. Each kind of file counts on its own, so the newest `.deb` and the newest `.exe` both stay. Photos, videos, music and names that only carry a date are left alone.
 
----
+## Search
 
-## Tech stack
+Type what you remember:
 
-| Layer | Technology |
+```
+videos over 1 gb older than 2 years
+big old zips in downloads
+*.log over 10 mb
+empty folders
+old versions in releases keep 2
+```
+
+The words it understood appear as chips under the box, and you can remove any of them. These also work: `in:projects`, `ext:mkv,mp4`, `type:video`, `newer:7d`, `older:1y`, `is:folder`, `-draft`, `"exact words"`, and every [pattern](#patterns) above. If nothing matches a name, it looks for close spellings. You can flag every result at once.
+
+Ages use the date a file was last modified. ZDriveClean can't tell when you last opened it.
+
+## Cleaning
+
+1. **Flag** files and folders in any view. Flagging a folder covers everything in it, so nothing is counted twice.
+2. **Review** the list. Items that can't be moved are marked there with the reason.
+3. **Move to Trash**, or switch to **Delete for good**. The app then scans again and brings you back to the folder you were in.
+
+Moving files to the Trash doesn't free space until you empty it. On Linux and Windows you can put everything back from the result screen. On macOS, open the Trash and move the items back yourself.
+
+**Delete for good** works like `rm -rf`: the files skip the Trash and nothing can bring them back. The review always opens on the Trash. If you switch, the app shows the largest items once more and waits until you tick that you don't need them. It only deletes what you flagged, and the limits below still apply. A link is removed without touching what it points to, and a folder with another drive or subvolume inside is left alone.
+
+![The review, switched to Delete for good](docs/screenshots/delete.jpg)
+
+Your flags are saved and survive a restart.
+
+**Where things go.** On Windows it's the Recycle Bin, on macOS the Trash. On Linux, files on the drive that holds your home folder go to `~/.local/share/Trash`, and files on another drive go to a `.Trash-<your user id>` folder on that drive. If you can't create that folder there, ZDriveClean says so before you start and leaves the files alone. It doesn't copy them to your home drive. You can still delete them for good.
+
+**What it refuses.** System folders, your home folder itself, folders like `~/.config` that apps depend on, and anything that contains your Trash can't be flagged.
+
+## Suggestions
+
+The panel on the right lists what's usually worth a look. Each group is marked **Safe**, which means it's recreated when needed, or **Check first**. Nothing in a "Check first" group is ticked for you.
+
+- **Browser and app caches.** On Linux, every folder in `~/.cache` plus the caches a few apps keep in `~/.config`. On macOS, `~/Library/Caches` and `~/.cache`. On Windows, the caches of common browsers and chat apps. Some of these are large downloads, like AI models or packages, that take a while to fetch again. Those start unticked.
+- **Old temporary files.** Your own files in the system's temp folders, untouched for more than a day.
+- **Old installers in Downloads.** `.deb`, `.rpm`, `.flatpakref` and `.AppImage` on Linux, `.dmg` and `.pkg` on macOS, `.exe` and `.msi` on Windows, older than 30 days.
+- **Old archives in Downloads.** Zip and tar files older than 30 days. They may be your only backup.
+- **Packages and build caches.** Folders like `node_modules` and Cargo's `target`, only next to a matching project file.
+- **Build output and environments.** Folders like `build` and `dist` inside a project, and virtual environments.
+- **Large files, not modified in a year.** Over 100 MB.
+- **Duplicate files.** On request. Files are compared by their full content, and one copy of each stays. Copies inside projects and system folders are left out.
+
+## Developer mode
+
+![Projects with what can be rebuilt](docs/screenshots/developer.jpg)
+
+Turn it on in Settings or from the command palette (`Ctrl+K`). It adds a tab with two lists.
+
+- **Projects.** Every project in the scan with its dependency folders, build output, caches and virtual environments, how long the project has been idle, and how to get each folder back. It covers Node, Rust, Python, Java, .NET, Flutter, Xcode, C and C++, PHP, Elixir, Haskell, Zig, Terraform, Unity and Unreal. A folder counts only if a matching project file sits next to it. App folders, such as editor extensions, are left alone.
+- **Shared caches.** Package caches, toolchains, SDKs and downloaded models on this computer, such as the Cargo registry, npm and pip caches, Go modules, Rust toolchains and Hugging Face models.
+
+## Apps
+
+| System | Sources |
 |---|---|
-| **Desktop shell** | [Tauri v2](https://tauri.app/) — Rust core + system WebView (no bundled Chromium) |
-| **Frontend framework** | [React 18](https://react.dev/) + TypeScript, bundled with [Vite](https://vitejs.dev/) |
-| **State management** | [Zustand](https://github.com/pmndrs/zustand) |
-| **Visualizations** | [d3-hierarchy](https://github.com/d3/d3-hierarchy) layout math → HTML5 `<canvas>` |
-| **List virtualization** | [@tanstack/react-virtual](https://tanstack.com/virtual) |
-| **Icons** | [lucide-react](https://lucide.dev/) |
-| **Package manager** | pnpm |
-| **Filesystem walk** | [`jwalk`](https://crates.io/crates/jwalk) — parallel, Rayon-backed directory traversal |
-| **System disk info** | [`sysinfo`](https://crates.io/crates/sysinfo) |
-| **Trash integration** | [`trash`](https://crates.io/crates/trash) — XDG Trash on Linux |
-| **Duplicate hashing** | [`blake3`](https://crates.io/crates/blake3) |
-| **Async runtime** | [Tokio](https://tokio.rs/) |
+| **Linux** | Flatpak, Snap, dpkg, rpm, pacman, Homebrew, and AppImages in `~/Applications`, `~/AppImages`, `~/.local/bin`, `~/Downloads`, `/opt` and `/usr/local/bin` |
+| **macOS** | Apps in `/Applications` and `~/Applications`, and Homebrew |
+| **Windows** | Desktop programs from the installed apps list. Microsoft Store apps aren't included |
 
----
+ZDriveClean doesn't uninstall anything. For a package it gives you the uninstall command to copy. Only AppImages and macOS apps can be moved to the Trash from here.
 
-## Getting started
+## How sizes are counted
 
-### Pre-built binaries
+- A scan stays on one drive. Other drives, network folders, `/proc` and `/sys` are skipped. On btrfs, the mounted subvolumes of the same drive are included.
+- Symbolic links aren't followed. On Linux and macOS, a file with several hard links is counted once.
+- Sparse files count as the space they use. Files that exist only in the cloud, such as OneDrive or iCloud placeholders, count as nothing.
+- If the drive compresses or shares data, file sizes can still add up to more than the drive reports as used.
 
-The easiest way to install ZDriveClean is to grab a pre-built binary from the website:
+## Keyboard
 
-**[https://zsync.eu/zdriveclean/](https://zsync.eu/zdriveclean/)**
+| Keys | Action |
+|---|---|
+| `Ctrl+K` | Command palette |
+| `Ctrl+F` | Search |
+| `Ctrl+1` to `Ctrl+7` | Switch views |
+| `Arrows`, `Enter`, `Backspace` | Move, open, go up |
+| `Space` | Flag or unflag, or flag the selection |
+| `Ctrl+click`, `Shift+click` | Select one more, or everything in between |
+| `Ctrl+Space`, `Shift+Up`, `Shift+Down` | The same from the keyboard |
+| `Ctrl+A`, `Esc` | Select everything shown, clear the selection |
+| `O` | Show in file manager |
+| `Ctrl+Enter` | Review flagged items |
+| `Ctrl+R` or `F5` | Scan again |
+| `Ctrl+,` | Settings |
 
-Packages available: `.deb` (Debian/Ubuntu), `.rpm` (Fedora/RHEL), `.AppImage` (universal).
+On macOS, use Command instead of Ctrl. Settings also has a light and a dark theme, reduced motion, and a switch that replaces the 3D scenes with flat drawings.
 
-### Prerequisites
+## Install
 
-- [Rust](https://rustup.rs/) (stable toolchain)
-- [Node.js](https://nodejs.org/) ≥ 18
-- [pnpm](https://pnpm.io/) — `npm install -g pnpm`
-- Tauri system dependencies for your distro — follow the [Tauri prerequisites guide](https://tauri.app/start/prerequisites/)
+Builds are at **[zsync.eu/zdriveclean](https://zsync.eu/zdriveclean/)** and under [Releases](https://github.com/TheHolyOneZ/ZDriveClean/releases).
 
-### Build from source
+| System | File |
+|---|---|
+| Windows 10 and 11, 64-bit | `x64-setup.exe`, or `x64_en-US.msi` |
+| macOS 13 or later, Apple silicon and Intel | `universal.dmg` |
+| Debian, Ubuntu, Mint | `amd64.deb` |
+| Fedora, openSUSE | `x86_64.rpm` |
+| Any other Linux | `amd64.AppImage` |
+
+ZDriveClean is developed and tested on Linux. The Windows and macOS versions are new in 2.0.0 and have barely been tested, so please [open an issue](https://github.com/TheHolyOneZ/ZDriveClean/issues) if something is off.
+
+The builds aren't signed. If SmartScreen stops the installer on Windows, choose More info, then Run anyway. If macOS refuses to open the app, run `xattr -dr com.apple.quarantine /Applications/ZDriveClean.app` once.
+
+### Build it yourself
+
+You need [Rust](https://rustup.rs/) 1.82 or newer, [Node.js](https://nodejs.org/) 20.19 or newer, [pnpm](https://pnpm.io/), and the [Tauri prerequisites](https://tauri.app/start/prerequisites/) for your system.
 
 ```bash
 git clone https://github.com/TheHolyOneZ/ZDriveClean.git
 cd ZDriveClean
-
 pnpm install
 pnpm tauri build
 ```
 
-The compiled binary and installable bundles (`.deb`, `.rpm`, `.AppImage`) appear in `src-tauri/target/release/bundle/`.
+The packages are in `src-tauri/target/release/bundle/`: `.deb`, `.rpm` and `.AppImage` on Linux, `.msi` and `.exe` on Windows, `.dmg` on macOS.
 
-### Development
+### Work on it
 
 ```bash
 pnpm tauri dev
 ```
 
-Hot-reload for the React frontend is active; Rust changes trigger a full recompile.
+`pnpm dev` on its own opens the interface in a browser with made-up data, which is handy for design work. Add `?empty`, `?clean` or `?slow` to the address to see those states.
 
----
+```bash
+cargo test --lib --manifest-path src-tauri/Cargo.toml
+```
 
-## How to use
+## Built with
 
-1. **Launch** — the drive picker lists your mounted volumes with used/free gauges. Click a drive, or type any custom path (tilde is supported) and press **Scan**.
-2. **Explore** — switch between the five views using the tab bar at the top. Use the breadcrumb trail to navigate into subdirectories.
-3. **Mark for cleanup** — click the red button on any file or folder you want to remove. Marked items turn red across all views.
-4. **Review** — the dock at the bottom shows your running total. Click **Review & Clean** to inspect the full list, use checkboxes to adjust, and confirm your selection.
-5. **Trash** — confirm once. Files are moved to the OS Trash. Nothing is permanently gone until you empty the Trash yourself.
-6. **Rescan** — the app rescans automatically after every cleanup. Click the **Rescan** button in the toolbar any time to manually refresh.
-
----
+| Part | Library |
+|---|---|
+| Window and backend | [Tauri v2](https://tauri.app/), Rust |
+| Interface | [React 19](https://react.dev/), TypeScript, [Vite](https://vitejs.dev/), [Zustand](https://github.com/pmndrs/zustand) |
+| Drawings | [d3-hierarchy](https://github.com/d3/d3-hierarchy) on canvas, [three.js](https://threejs.org/) for the cores and the relief |
+| Long lists | [@tanstack/react-virtual](https://tanstack.com/virtual) |
+| Reading the drive | A parallel walk on [Rayon](https://crates.io/crates/rayon) threads. The tree stays in Rust and the interface asks for the part it shows |
+| Patterns in the search | [regex](https://crates.io/crates/regex) |
+| Trash | [trash](https://crates.io/crates/trash) |
+| Duplicates | [blake3](https://crates.io/crates/blake3) |
+| Type | [Geologica](https://github.com/googlefonts/geologica) and [Sometype Mono](https://github.com/googlefonts/sometype-mono), bundled |
+| Icons | [Lucide](https://lucide.dev/) |
 
 ## License
 
-ZDriveClean is free software released under the **GNU General Public License v3.0**.  
-You are free to use, study, modify, and distribute it — see [`LICENSE`](LICENSE) for the full terms.
+GPL-3.0. See [LICENSE](LICENSE).
 
----
-
-<div align="center">
-
-Built by **[TheHolyOneZ](https://github.com/TheHolyOneZ)**
-
-</div>
+Made by [TheHolyOneZ](https://github.com/TheHolyOneZ).

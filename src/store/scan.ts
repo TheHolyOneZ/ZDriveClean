@@ -1,86 +1,123 @@
 import { create } from "zustand";
-import type { TreeNode, ScanProgress } from "../lib/tauri";
+import type { ScanProgress, TreeNode } from "../lib/tauri";
+import { api, onScanProgress } from "../lib/tauri";
+import { clearCache } from "../lib/cache";
+import { usePrefs } from "./prefs";
 
-type ScanStatus = "idle" | "scanning" | "preparing" | "done" | "error";
+export type ViewType = "browser" | "treemap" | "sunburst" | "largest" | "apps" | "search" | "developer";
+type ScanStatus = "idle" | "scanning" | "done" | "error";
 
 interface ScanStore {
   scanId: string | null;
   status: ScanStatus;
   progress: ScanProgress | null;
-  tree: TreeNode | null;
-  currentPath: string | null;
+  requested: string;
+  expected: number | null;
   scanRoot: string | null;
   breadcrumb: TreeNode[];
+  denied: number;
   error: string | null;
+  view: ViewType;
+  searchText: string;
 
-  setScanId: (id: string) => void;
-  setStatus: (s: ScanStatus) => void;
-  setProgress: (p: ScanProgress) => void;
-  setTree: (tree: TreeNode) => void;
-  setError: (e: string | null) => void;
-  navigateTo: (node: TreeNode) => void;
-  navigateUp: () => void;
-  navigateToIndex: (index: number) => void;
-  reset: () => void;
+  start: (path: string, expected?: number | null, resume?: string | null) => Promise<void>;
+  rescan: () => void;
+  leave: () => void;
+  go: (path: string, view?: ViewType) => Promise<void>;
+  up: () => void;
+  setView: (view: ViewType) => void;
+  search: (text: string) => void;
 }
 
-export const useScanStore = create<ScanStore>((set) => ({
+const blank = {
   scanId: null,
-  status: "idle",
   progress: null,
-  tree: null,
-  currentPath: null,
   scanRoot: null,
-  breadcrumb: [],
+  breadcrumb: [] as TreeNode[],
+  denied: 0,
   error: null,
+};
 
-  setScanId: (id) => set({ scanId: id }),
-  setStatus: (status) => set({ status }),
-  setProgress: (progress) => set({ progress }),
-  setError: (error) => set({ error }),
+let resumeAt: string | null = null;
 
-  setTree: (tree) =>
-    set({
-      tree,
-      currentPath: tree.path,
-      scanRoot: tree.path,
-      breadcrumb: [tree],
-    }),
+export const useScanStore = create<ScanStore>((set, get) => ({
+  ...blank,
+  status: "idle",
+  requested: "",
+  expected: null,
+  view: "browser",
+  searchText: "",
 
-  navigateTo: (node) =>
-    set((state) => ({
-      currentPath: node.path,
-      breadcrumb: [...state.breadcrumb, node],
-    })),
+  start: async (path, expected = null, resume = null) => {
+    clearCache();
+    resumeAt = resume;
+    set({ ...blank, status: "scanning", requested: path, expected });
+    try {
+      const scanId = await api.scanPath(path);
+      if (get().status === "scanning" && get().requested === path) set({ scanId });
+      else void api.releaseScan(scanId);
+    } catch (e) {
+      set({ status: "error", error: String(e) });
+    }
+  },
 
-  navigateUp: () =>
-    set((state) => {
-      if (state.breadcrumb.length <= 1) return state;
-      const newCrumb = state.breadcrumb.slice(0, -1);
-      return {
-        currentPath: newCrumb[newCrumb.length - 1].path,
-        breadcrumb: newCrumb,
-      };
-    }),
+  rescan: () => {
+    const { scanRoot, requested, expected, breadcrumb } = get();
+    void get().start(scanRoot ?? requested, expected, breadcrumb[breadcrumb.length - 1]?.path ?? null);
+  },
 
-  navigateToIndex: (index) =>
-    set((state) => {
-      const newCrumb = state.breadcrumb.slice(0, index + 1);
-      return {
-        currentPath: newCrumb[newCrumb.length - 1].path,
-        breadcrumb: newCrumb,
-      };
-    }),
+  leave: () => {
+    const { scanId } = get();
+    if (scanId) void api.releaseScan(scanId);
+    clearCache();
+    set({ ...blank, status: "idle", requested: "", expected: null, searchText: "" });
+  },
 
-  reset: () =>
-    set({
-      scanId: null,
-      status: "idle",
-      progress: null,
-      tree: null,
-      currentPath: null,
-      scanRoot: null,
-      breadcrumb: [],
-      error: null,
-    }),
+  go: async (path, view) => {
+    const { scanId } = get();
+    if (!scanId) return;
+    const breadcrumb = await api.getCrumbs(scanId, path);
+    if (breadcrumb.length) set({ breadcrumb, ...(view ? { view } : {}) });
+  },
+
+  up: () => {
+    const { breadcrumb } = get();
+    if (breadcrumb.length > 1) set({ breadcrumb: breadcrumb.slice(0, -1) });
+  },
+
+  setView: (view) => set({ view }),
+  search: (searchText) => set({ searchText, view: "search" }),
 }));
+
+export const useHere = () => useScanStore((s) => s.breadcrumb[s.breadcrumb.length - 1] ?? null);
+
+export function watchScans(): () => void {
+  let live = true;
+  let stop: (() => void) | null = null;
+  void onScanProgress((p) => {
+    const s = useScanStore.getState();
+    if (s.status !== "scanning" || (s.scanId && s.scanId !== p.scan_id)) return;
+    useScanStore.setState({ progress: p, scanId: p.scan_id });
+    if (!p.done) return;
+    void api.getCrumbs(p.scan_id, resumeAt ?? "").then((breadcrumb) => {
+      const now = useScanStore.getState();
+      if (now.scanId !== p.scan_id || now.status !== "scanning" || !breadcrumb.length) return;
+      const root = breadcrumb[0];
+      const prefs = usePrefs.getState();
+      const surveys = { ...prefs.surveys, [root.path]: { when: Date.now(), bytes: root.size, layers: p.layers } };
+      const kept = Object.entries(surveys).sort((a, b) => b[1].when - a[1].when).slice(0, 12);
+      prefs.set({ surveys: Object.fromEntries(kept) });
+      window.setTimeout(() => {
+        if (useScanStore.getState().scanId !== p.scan_id) return;
+        useScanStore.setState({ breadcrumb, scanRoot: root.path, denied: p.denied, status: "done" });
+      }, prefs.still ? 0 : 650);
+    });
+  }).then((fn) => {
+    if (live) stop = fn;
+    else fn();
+  });
+  return () => {
+    live = false;
+    stop?.();
+  };
+}

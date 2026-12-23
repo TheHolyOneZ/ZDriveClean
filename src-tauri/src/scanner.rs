@@ -1,419 +1,206 @@
-use crate::tree::TreeNode;
-use once_cell::sync::Lazy;
-use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
-use std::path::Path;
-use std::sync::{Arc, Mutex};
-use std::time::UNIX_EPOCH;
+use crate::kinds::Kind;
+use crate::platform;
+use crate::tree::{join, Arena, TreeNode, NONE};
+use crate::walk;
+use serde::Serialize;
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use tauri::{AppHandle, Emitter};
 use uuid::Uuid;
-use walkdir::WalkDir;
 
-pub type ScanId = String;
+#[derive(Debug, Serialize, Clone)]
+pub struct ScanLayer {
+    pub name: String,
+    pub size: u64,
+    pub kind: Kind,
+    pub is_dir: bool,
+}
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Debug, Serialize, Clone)]
 pub struct ScanProgress {
     pub scan_id: String,
     pub scanned_paths: u64,
     pub total_bytes: u64,
+    pub current: String,
+    pub layers: Vec<ScanLayer>,
+    pub denied: u32,
     pub done: bool,
 }
 
-#[derive(Clone)]
-struct ChildEntry {
-    name: String,
-    path: String,
-    is_dir: bool,
-    size: u64,
-    modified: Option<u64>,
+pub struct Scan {
+    pub id: String,
+    pub root: String,
+    cancelled: AtomicBool,
+    arena: OnceLock<Arena>,
 }
 
-struct ScanState {
-
-    children_map: Option<HashMap<String, Vec<ChildEntry>>>,
-
-    dir_sizes: HashMap<String, u64>,
-    root_path: String,
-    total_scanned: u64,
-    done: bool,
-    cancelled: bool,
-}
-
-static SCANS: Lazy<Mutex<HashMap<ScanId, Arc<Mutex<ScanState>>>>> =
-    Lazy::new(|| Mutex::new(HashMap::new()));
-
-
-fn normalize_path(path: &str) -> String {
-    let expanded = if path == "~" {
-        dirs::home_dir()
-            .map(|h| h.to_string_lossy().to_string())
-            .unwrap_or_else(|| path.to_string())
-    } else if let Some(rest) = path.strip_prefix("~/") {
-        dirs::home_dir()
-            .map(|h| h.join(rest).to_string_lossy().to_string())
-            .unwrap_or_else(|| path.to_string())
-    } else {
-        path.to_string()
-    };
-
-    let trimmed = expanded.trim_end_matches('/');
-    if trimmed.is_empty() { "/".to_string() } else { trimmed.to_string() }
-}
-
-
-fn device_of(path: &str) -> u64 {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        std::fs::metadata(path).map(|m| m.dev()).unwrap_or(0)
+impl Scan {
+    pub fn arena(&self) -> Option<&Arena> {
+        self.arena.get()
     }
-    #[cfg(not(unix))]
-    { let _ = path; 0 }
 }
 
-fn entry_dev(e: &walkdir::DirEntry) -> u64 {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        e.metadata().map(|m| m.dev()).unwrap_or(0)
+static CURRENT: Mutex<Option<Arc<Scan>>> = Mutex::new(None);
+
+pub fn current(scan_id: &str) -> Option<Arc<Scan>> {
+    CURRENT.lock().unwrap().as_ref().filter(|s| s.id == scan_id).cloned()
+}
+
+fn replace(next: Option<Arc<Scan>>) {
+    let old = std::mem::replace(&mut *CURRENT.lock().unwrap(), next);
+    if let Some(old) = old {
+        old.cancelled.store(true, Ordering::Relaxed);
+        std::thread::spawn(move || drop(old));
     }
-    #[cfg(not(unix))]
-    { let _ = e; 0 }
 }
 
-
-#[tauri::command]
-pub fn open_in_explorer(path: String) {
-    let p = std::path::Path::new(&path);
-    let target = if p.is_file() {
-        p.parent().map(|d| d.to_string_lossy().to_string()).unwrap_or(path)
-    } else {
-        path
-    };
-    let _ = std::process::Command::new("xdg-open").arg(&target).spawn();
+fn release(scan_id: &str) {
+    if current(scan_id).is_some() {
+        replace(None);
+    }
 }
 
-#[tauri::command]
-pub fn scan_path(path: String, app: AppHandle) -> Result<ScanId, String> {
-    let path = normalize_path(&path);
-    let meta = std::fs::metadata(&path)
-        .map_err(|e| format!("Cannot access \"{}\": {}", path, e))?;
+#[tauri::command(async)]
+pub fn scan_path(path: String, app: AppHandle) -> Result<String, String> {
+    let path = platform::normalize(&path);
+    let meta = std::fs::metadata(&path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => format!("There's nothing at {path}. Check the spelling, or that the drive is connected."),
+        std::io::ErrorKind::PermissionDenied => format!("You don't have permission to open {path}."),
+        _ => format!("{path} can't be opened: {e}"),
+    })?;
     if !meta.is_dir() {
-        return Err(format!("\"{}\" is not a directory", path));
+        return Err(format!("{path} is a file. Pick the folder it's in."));
     }
-    let scan_id = Uuid::new_v4().to_string();
-    let state = Arc::new(Mutex::new(ScanState {
-        children_map: None,
-        dir_sizes: HashMap::new(),
-        root_path: path.clone(),
-        total_scanned: 0,
-        done: false,
-        cancelled: false,
-    }));
+    std::fs::read_dir(&path).map_err(|_| format!("You don't have permission to open {path}."))?;
 
-    SCANS.lock().unwrap().insert(scan_id.clone(), state.clone());
+    let scan = Arc::new(Scan {
+        id: Uuid::new_v4().to_string(),
+        root: path,
+        cancelled: AtomicBool::new(false),
+        arena: OnceLock::new(),
+    });
+    replace(Some(scan.clone()));
 
-    let id = scan_id.clone();
+    let id = scan.id.clone();
     std::thread::spawn(move || {
-        let (map, scanned) = walk_collect(&path, &id, &state, &app);
-
-
-        let dir_sizes = compute_dir_sizes(&path, &map);
-        let root_bytes = *dir_sizes.get(&path).unwrap_or(&0);
-
-
-        {
-            let mut s = state.lock().unwrap();
-            s.children_map = Some(map);
-            s.dir_sizes = dir_sizes;
-            s.total_scanned = scanned;
-            s.done = true;
+        let arena = walk::walk(&scan.root, &scan.cancelled, |tick| {
+            let _ = app.emit(
+                "scan://progress",
+                ScanProgress {
+                    scan_id: scan.id.clone(),
+                    scanned_paths: tick.items,
+                    total_bytes: tick.bytes,
+                    current: platform::to_str(tick.at),
+                    layers: tick
+                        .layers
+                        .into_iter()
+                        .map(|l| ScanLayer { name: l.name, size: l.size, kind: l.kind, is_dir: l.is_dir })
+                        .collect(),
+                    denied: 0,
+                    done: false,
+                },
+            );
+        });
+        let Some(arena) = arena else { return };
+        let layers = arena
+            .sorted_children(0)
+            .into_iter()
+            .take(14)
+            .map(|c| {
+                let n = arena.node(c);
+                ScanLayer { name: n.name.to_string(), size: n.size, kind: n.kind, is_dir: n.is_dir }
+            })
+            .collect();
+        let done = ScanProgress {
+            scan_id: scan.id.clone(),
+            scanned_paths: arena.nodes.len() as u64 - 1,
+            total_bytes: arena.node(0).size,
+            current: scan.root.clone(),
+            layers,
+            denied: arena.denied,
+            done: true,
+        };
+        let _ = scan.arena.set(arena);
+        if !scan.cancelled.load(Ordering::Relaxed) {
+            let _ = app.emit("scan://progress", done);
         }
-
-
-        let _ = app.emit(
-            "scan://progress",
-            ScanProgress { scan_id: id, scanned_paths: scanned, total_bytes: root_bytes, done: true },
-        );
     });
 
-    Ok(scan_id)
-}
-
-
-#[tauri::command]
-pub fn get_scan_tree(scan_id: String) -> Option<TreeNode> {
-    let scans = SCANS.lock().unwrap();
-    let s = scans.get(&scan_id)?;
-    let g = s.lock().unwrap();
-    if !g.done { return None; }
-    let map = g.children_map.as_ref()?;
-    Some(build_limited(&g.root_path, map, &g.dir_sizes, 0, 1))
-}
-
-
-#[tauri::command]
-pub fn get_subtree(scan_id: String, path: String, depth: Option<usize>) -> Option<TreeNode> {
-    let max_depth = depth.unwrap_or(4);
-    let scans = SCANS.lock().unwrap();
-    let s = scans.get(&scan_id)?;
-    let g = s.lock().unwrap();
-    let map = g.children_map.as_ref()?;
-    Some(build_limited(&path, map, &g.dir_sizes, 0, max_depth))
-}
-
-
-#[tauri::command]
-pub fn get_top_files(scan_id: String, path: String, limit: usize) -> Vec<TreeNode> {
-    let scans = SCANS.lock().unwrap();
-    let s = match scans.get(&scan_id) { Some(x) => x, None => return vec![] };
-    let g = s.lock().unwrap();
-    let map = match g.children_map.as_ref() { Some(m) => m, None => return vec![] };
-
-    let mut files: Vec<&ChildEntry> = Vec::new();
-    collect_files_rec(&path, map, &mut files);
-    files.sort_by(|a, b| b.size.cmp(&a.size));
-    files.truncate(limit);
-
-    files.iter()
-        .map(|f| TreeNode::new_file(f.name.clone(), f.path.clone(), f.size, f.modified))
-        .collect()
+    Ok(id)
 }
 
 #[tauri::command]
 pub fn cancel_scan(scan_id: String) {
-    if let Some(s) = SCANS.lock().unwrap().get(&scan_id) {
-        s.lock().unwrap().cancelled = true;
+    release(&scan_id);
+}
+
+#[tauri::command]
+pub fn release_scan(scan_id: String) {
+    release(&scan_id);
+}
+
+#[tauri::command(async)]
+pub fn get_scan_tree(scan_id: String) -> Option<TreeNode> {
+    let scan = current(&scan_id)?;
+    let arena = scan.arena()?;
+    Some(arena.export(0, arena.root.clone(), 0))
+}
+
+#[tauri::command(async)]
+pub fn get_subtree(scan_id: String, path: String, depth: Option<usize>) -> Option<TreeNode> {
+    let scan = current(&scan_id)?;
+    let arena = scan.arena()?;
+    let idx = arena.find(&path)?;
+    Some(arena.export(idx, path, depth.unwrap_or(1).min(6)))
+}
+
+#[tauri::command(async)]
+pub fn get_map(scan_id: String, path: String, depth: usize, budget: usize) -> Option<TreeNode> {
+    let scan = current(&scan_id)?;
+    let arena = scan.arena()?;
+    let idx = arena.find(&path)?;
+    Some(arena.export_map(idx, path, depth.clamp(1, 12), budget.clamp(50, 6000)))
+}
+
+#[tauri::command(async)]
+pub fn get_crumbs(scan_id: String, path: String) -> Vec<TreeNode> {
+    let Some(scan) = current(&scan_id) else { return Vec::new() };
+    let Some(arena) = scan.arena() else { return Vec::new() };
+    let mut out = vec![arena.export(0, arena.root.clone(), 0)];
+    let Some(rest) = path.strip_prefix(arena.root.as_str()) else { return out };
+    let mut at = 0;
+    let mut full = arena.root.clone();
+    for part in rest.split(platform::SEP).filter(|p| !p.is_empty()) {
+        let Some(next) = arena.child_named(at, part) else { break };
+        if !arena.node(next).is_dir {
+            break;
+        }
+        full = join(&full, part);
+        out.push(arena.export(next, full.clone(), 0));
+        at = next;
     }
+    out
 }
 
-
-fn walk_collect(
-    root: &str,
-    scan_id: &str,
-    state: &Arc<Mutex<ScanState>>,
-    app: &AppHandle,
-) -> (HashMap<String, Vec<ChildEntry>>, u64) {
-    let dev = device_of(root);
-    let mut children_map: HashMap<String, Vec<ChildEntry>> = HashMap::new();
-    let mut scanned: u64 = 0;
-    let mut total_bytes: u64 = 0;
-
-    let walker = WalkDir::new(root)
-        .follow_links(false)
-        .into_iter()
-        .filter_entry(move |e| {
-            if e.depth() == 0 { return true; }
-            if dev == 0 { return true; }
-            #[cfg(unix)]
-            { use std::os::unix::fs::MetadataExt; return e.metadata().map(|m| m.dev() == dev).unwrap_or(true); }
-            #[cfg(not(unix))]
-            true
-        });
-
-    for result in walker {
-        if state.lock().unwrap().cancelled { break; }
-
-        let entry = match result { Ok(e) => e, Err(_) => continue };
-        if entry.depth() == 0 { continue; }
-
-
-        #[cfg(unix)]
-        if dev != 0 && entry_dev(&entry) != dev { continue; }
-
-        let path = entry.path();
-        let path_str = path.to_string_lossy().to_string();
-        let parent_str = path.parent()
-            .map(|p| p.to_string_lossy().to_string())
-            .unwrap_or_default();
-        let name = entry.file_name().to_string_lossy().to_string();
-        let is_dir = entry.file_type().is_dir();
-        let meta = entry.metadata().ok();
-        let size = if is_dir { 0 } else { meta.as_ref().map(|m| m.len()).unwrap_or(0) };
-        let modified = meta.as_ref()
-            .and_then(|m| m.modified().ok())
-            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map(|d| d.as_secs());
-
-        if !is_dir { total_bytes += size; }
-        scanned += 1;
-
-        children_map.entry(parent_str).or_default().push(ChildEntry {
-            name, path: path_str, is_dir, size, modified,
-        });
-
-        if scanned % 500 == 0 {
-            let _ = app.emit("scan://progress", ScanProgress {
-                scan_id: scan_id.to_string(),
-                scanned_paths: scanned,
-                total_bytes,
-                done: false,
-            });
+#[tauri::command(async)]
+pub fn get_top_files(scan_id: String, path: String, limit: usize) -> Vec<TreeNode> {
+    let Some(scan) = current(&scan_id) else { return Vec::new() };
+    let Some(arena) = scan.arena() else { return Vec::new() };
+    let Some(from) = arena.find(&path) else { return Vec::new() };
+    let mut heap: BinaryHeap<Reverse<(u64, u32)>> = BinaryHeap::with_capacity(limit + 1);
+    arena.walk(from, |i| {
+        let n = arena.node(i);
+        if n.is_dir || n.size == 0 || n.parent == NONE {
+            return;
         }
-    }
-
-    (children_map, scanned)
-}
-
-
-fn compute_dir_sizes(root: &str, map: &HashMap<String, Vec<ChildEntry>>) -> HashMap<String, u64> {
-    let mut sizes = HashMap::new();
-    compute_size_rec(root, map, &mut sizes);
-    sizes
-}
-
-fn compute_size_rec(
-    path: &str,
-    map: &HashMap<String, Vec<ChildEntry>>,
-    sizes: &mut HashMap<String, u64>,
-) -> u64 {
-    let empty = vec![];
-    let total: u64 = map.get(path).unwrap_or(&empty).iter().map(|c| {
-        if c.is_dir { compute_size_rec(&c.path, map, sizes) } else { c.size }
-    }).sum();
-    sizes.insert(path.to_string(), total);
-    total
-}
-
-
-fn build_limited(
-    path: &str,
-    map: &HashMap<String, Vec<ChildEntry>>,
-    sizes: &HashMap<String, u64>,
-    depth: usize,
-    max_depth: usize,
-) -> TreeNode {
-    let empty = vec![];
-    let infos = map.get(path).unwrap_or(&empty);
-
-    let mut children: Vec<TreeNode> = infos.iter().map(|info| {
-        if info.is_dir {
-            if depth < max_depth {
-                build_limited(&info.path, map, sizes, depth + 1, max_depth)
-            } else {
-
-                TreeNode {
-                    name: info.name.clone(),
-                    path: info.path.clone(),
-                    size: *sizes.get(&info.path).unwrap_or(&0),
-                    is_dir: true,
-                    child_count: map.get(&info.path).map(|c| c.len()).unwrap_or(0),
-                    children: vec![],
-                    modified: info.modified,
-                }
-            }
-        } else {
-            TreeNode::new_file(info.name.clone(), info.path.clone(), info.size, info.modified)
+        heap.push(Reverse((n.size, i)));
+        if heap.len() > limit {
+            heap.pop();
         }
-    }).collect();
-
-    children.sort_by(|a, b| b.size.cmp(&a.size));
-
-    let size = *sizes.get(path).unwrap_or(&0);
-    let name = Path::new(path)
-        .file_name()
-        .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_else(|| path.to_string());
-
-    TreeNode {
-        name,
-        path: path.to_string(),
-        size,
-        is_dir: true,
-        child_count: infos.len(),
-        children,
-        modified: None,
-    }
-}
-
-
-static EMPTY_CHILDREN: std::sync::LazyLock<Vec<ChildEntry>> =
-    std::sync::LazyLock::new(Vec::new);
-
-fn collect_files_rec<'a>(
-    path: &str,
-    map: &'a HashMap<String, Vec<ChildEntry>>,
-    out: &mut Vec<&'a ChildEntry>,
-) {
-    for child in map.get(path).unwrap_or(&EMPTY_CHILDREN) {
-        if child.is_dir {
-            collect_files_rec(&child.path, map, out);
-        } else {
-            out.push(child);
-        }
-    }
-}
-
-
-pub fn collect_files_for_dedup(scan_id: &str, root_path: &str) -> Vec<(String, u64)> {
-    let s = {
-        let scans = SCANS.lock().unwrap();
-        match scans.get(scan_id) {
-            Some(x) => x.clone(),
-            None => return vec![],
-        }
-    };
-    let g = s.lock().unwrap();
-    let map = match g.children_map.as_ref() {
-        Some(m) => m,
-        None => return vec![],
-    };
-    let mut files = Vec::new();
-    collect_owned_files_rec(root_path, map, &mut files);
-    files
-}
-
-fn collect_owned_files_rec(
-    path: &str,
-    map: &HashMap<String, Vec<ChildEntry>>,
-    out: &mut Vec<(String, u64)>,
-) {
-    for child in map.get(path).unwrap_or(&EMPTY_CHILDREN) {
-        if child.is_dir {
-            collect_owned_files_rec(&child.path, map, out);
-        } else {
-            out.push((child.path.clone(), child.size));
-        }
-    }
-}
-
-
-pub fn find_artifact_dirs(scan_id: &str, root_path: &str, names: &[&str]) -> Vec<(String, String, u64)> {
-    let s = {
-        let scans = SCANS.lock().unwrap();
-        match scans.get(scan_id) {
-            Some(x) => x.clone(),
-            None => return vec![],
-        }
-    };
-    let g = s.lock().unwrap();
-    let map = match g.children_map.as_ref() {
-        Some(m) => m,
-        None => return vec![],
-    };
-    let sizes = &g.dir_sizes;
-    let mut result = Vec::new();
-    find_artifact_dirs_rec(root_path, map, sizes, names, &mut result);
-    result
-}
-
-fn find_artifact_dirs_rec(
-    path: &str,
-    map: &HashMap<String, Vec<ChildEntry>>,
-    sizes: &HashMap<String, u64>,
-    names: &[&str],
-    out: &mut Vec<(String, String, u64)>,
-) {
-    for child in map.get(path).unwrap_or(&EMPTY_CHILDREN) {
-        if !child.is_dir {
-            continue;
-        }
-        if names.contains(&child.name.as_str()) {
-            let size = *sizes.get(&child.path).unwrap_or(&0);
-            out.push((child.path.clone(), child.name.clone(), size));
-
-        } else {
-            find_artifact_dirs_rec(&child.path, map, sizes, names, out);
-        }
-    }
+    });
+    let mut top: Vec<(u64, u32)> = heap.into_iter().map(|r| r.0).collect();
+    top.sort_by(|a, b| b.cmp(a));
+    top.into_iter().map(|(_, i)| arena.export(i, arena.path_of(i), 0)).collect()
 }

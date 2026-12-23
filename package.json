@@ -1,7 +1,9 @@
 {
   "name": "zdriveclean",
   "private": true,
-  "version": "0.1.0",
+  "version": "2.0.0",
+  "description": "See what fills a drive, then move what you don't need to the Trash.",
+  "license": "GPL-3.0-only",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -10,29 +12,23 @@
     "tauri": "tauri"
   },
   "dependencies": {
+    "@fontsource-variable/geologica": "^5.3.1",
+    "@fontsource-variable/sometype-mono": "^5.3.1",
     "@tanstack/react-virtual": "^3.14.2",
     "@tauri-apps/api": "^2",
-    "@tauri-apps/plugin-opener": "^2",
     "d3-hierarchy": "^3.1.2",
-    "d3-scale": "^4.0.2",
-    "d3-scale-chromatic": "^3.1.0",
     "lucide-react": "^1.17.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
+    "three": "^0.188.0",
     "zustand": "^5.0.14"
-  },
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "esbuild"
-    ]
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2",
     "@types/d3-hierarchy": "^3.1.7",
-    "@types/d3-scale": "^4.0.9",
-    "@types/d3-scale-chromatic": "^3.1.0",
     "@types/react": "^19.1.8",
     "@types/react-dom": "^19.1.6",
+    "@types/three": "^0.188.0",
     "@vitejs/plugin-react": "^4.6.0",
     "typescript": "~5.8.3",
     "vite": "^7.0.4"

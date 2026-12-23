@@ -1,10 +1,9 @@
-use dirs;
-use once_cell::sync::Lazy;
+use crate::platform::{is_inside, protected_reason};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex};
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct QueueItem {
@@ -13,63 +12,127 @@ pub struct QueueItem {
     pub name: String,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone, Default)]
+#[derive(Debug, Serialize, Clone, Default)]
 pub struct Queue {
     pub items: Vec<QueueItem>,
     pub total_bytes: u64,
 }
 
-pub static QUEUE: Lazy<Mutex<HashMap<String, QueueItem>>> =
-    Lazy::new(|| Mutex::new(load_queue_from_disk()));
+#[derive(Debug, Serialize, Clone)]
+pub struct Refused {
+    pub path: String,
+    pub name: String,
+    pub reason: String,
+}
 
-fn queue_file_path() -> PathBuf {
-    let base = dirs::data_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("ZDriveClean");
+#[derive(Debug, Serialize, Clone)]
+pub struct Marked {
+    pub queue: Queue,
+    pub refused: Vec<Refused>,
+}
+
+type Items = BTreeMap<String, QueueItem>;
+
+static QUEUE: LazyLock<Mutex<Items>> = LazyLock::new(|| Mutex::new(load()));
+
+fn file() -> PathBuf {
+    let base = dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("ZDriveClean");
     fs::create_dir_all(&base).ok();
     base.join("queue.json")
 }
 
-fn load_queue_from_disk() -> HashMap<String, QueueItem> {
-    let path = queue_file_path();
-    fs::read_to_string(&path)
+fn load() -> Items {
+    let saved: Items = fs::read_to_string(file())
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    let mut items = Items::new();
+    for item in saved.into_values() {
+        add(&mut items, item);
+    }
+    items
 }
 
-fn persist_queue(map: &HashMap<String, QueueItem>) {
-    let path = queue_file_path();
-    if let Ok(json) = serde_json::to_string_pretty(map) {
-        fs::write(path, json).ok();
+fn persist(items: &Items) {
+    if let Ok(json) = serde_json::to_string_pretty(items) {
+        fs::write(file(), json).ok();
     }
 }
 
-#[tauri::command]
-pub fn mark(path: String, size: u64, name: String) {
-    let item = QueueItem { path: path.clone(), size, name };
-    let mut q = QUEUE.lock().unwrap();
-    q.insert(path, item);
-    persist_queue(&q);
+fn add(items: &mut Items, item: QueueItem) {
+    if items.keys().any(|p| is_inside(&item.path, p)) {
+        return;
+    }
+    items.retain(|p, _| !is_inside(p, &item.path));
+    items.insert(item.path.clone(), item);
 }
 
-#[tauri::command]
-pub fn unmark(path: String) {
-    let mut q = QUEUE.lock().unwrap();
-    q.remove(&path);
-    persist_queue(&q);
+fn snapshot(items: &Items) -> Queue {
+    let list: Vec<QueueItem> = items.values().cloned().collect();
+    Queue { total_bytes: list.iter().map(|i| i.size).sum(), items: list }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
+pub fn mark(items: Vec<QueueItem>) -> Marked {
+    let mut q = QUEUE.lock().unwrap();
+    let mut refused = Vec::new();
+    for item in items {
+        match protected_reason(&item.path) {
+            Some(reason) => refused.push(Refused { path: item.path, name: item.name, reason }),
+            None => add(&mut q, item),
+        }
+    }
+    persist(&q);
+    Marked { queue: snapshot(&q), refused }
+}
+
+#[tauri::command(async)]
+pub fn unmark(paths: Vec<String>) -> Queue {
+    let mut q = QUEUE.lock().unwrap();
+    for p in &paths {
+        q.remove(p);
+    }
+    persist(&q);
+    snapshot(&q)
+}
+
+#[tauri::command(async)]
 pub fn get_queue() -> Queue {
-    let q = QUEUE.lock().unwrap();
-    let items: Vec<QueueItem> = q.values().cloned().collect();
-    let total_bytes = items.iter().map(|i| i.size).sum();
-    Queue { items, total_bytes }
+    snapshot(&QUEUE.lock().unwrap())
 }
 
-#[tauri::command]
-pub fn is_marked(path: String) -> bool {
-    let q = QUEUE.lock().unwrap();
-    q.contains_key(&path)
+pub fn lookup(path: &str) -> Option<QueueItem> {
+    QUEUE.lock().unwrap().get(path).cloned()
+}
+
+pub fn forget(paths: &[String]) {
+    let mut q = QUEUE.lock().unwrap();
+    for p in paths {
+        q.remove(p);
+    }
+    persist(&q);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::platform::SEP;
+
+    fn item(path: &str, size: u64) -> QueueItem {
+        let path = path.replace('/', &SEP.to_string());
+        QueueItem { name: path.clone(), path, size }
+    }
+
+    #[test]
+    fn a_folder_and_a_file_inside_count_once() {
+        let mut q = Items::new();
+        add(&mut q, item("/h/.cache/pip", 10));
+        add(&mut q, item("/h/.cache/yarn", 20));
+        add(&mut q, item("/h/.cachet", 5));
+        add(&mut q, item("/h/.cache", 100));
+        assert_eq!(snapshot(&q).total_bytes, 105);
+        add(&mut q, item("/h/.cache/pip", 10));
+        assert_eq!(snapshot(&q).total_bytes, 105);
+        assert_eq!(q.len(), 2);
+    }
 }

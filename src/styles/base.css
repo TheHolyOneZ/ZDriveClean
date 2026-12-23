@@ -1,0 +1,44 @@
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body, #root { height: 100%; }
+
+:root {
+  font-family: var(--font-ui);
+  font-size: var(--size-base);
+  font-weight: 370;
+  line-height: 1.45;
+  word-spacing: 0.07em;
+  color: var(--text-1);
+  background: var(--ground);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+body { overflow: hidden; user-select: none; -webkit-user-select: none; cursor: default; }
+
+button { font: inherit; letter-spacing: inherit; color: inherit; background: none; border: 0; cursor: default; }
+input { font: inherit; letter-spacing: inherit; color: inherit; background: none; border: 0; outline: 0; min-width: 0; }
+input, .selectable { user-select: text; -webkit-user-select: text; }
+input::placeholder { color: var(--text-3); opacity: 1; }
+ul, ol { list-style: none; }
+h1, h2, h3 { font-size: inherit; font-weight: inherit; }
+canvas { display: block; }
+
+:focus { outline: 0; }
+:focus-visible { outline: 2px solid var(--flag); outline-offset: 2px; border-radius: var(--r-chip); }
+::selection { background: color-mix(in oklab, var(--flag) 32%, transparent); }
+
+* { scrollbar-width: thin; scrollbar-color: var(--line-3) transparent; }
+
+.data { font-family: var(--font-data); font-variant-numeric: tabular-nums; letter-spacing: -0.02em; word-spacing: -0.28em; }
+.num { font-variant-numeric: tabular-nums; }
+.sharp { font-variation-settings: "SHRP" 100; }
+.cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.cut-start { direction: rtl; text-align: left; }
+.cut-start > bdi { direction: ltr; unicode-bidi: isolate; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+@keyframes rise { from { opacity: 0; transform: translateY(8px) scale(0.985); } }
+@keyframes appear { from { opacity: 0; } }
+@keyframes sweep { from { background-position: 100% 0; } to { background-position: 0 0; } }
+@keyframes turn { to { transform: rotate(1turn); } }
